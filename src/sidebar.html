@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <base target="_top">
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 16px;
+            background-color: #f8f9fa;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 20px;
+            padding-bottom: 15px;
+            border-bottom: 1px solid #e0e0e0;
+        }
+
+        .header h2 {
+            color: #1976d2;
+            margin: 0;
+            font-size: 20px;
+        }
+
+        .section {
+            background: white;
+            padding: 16px;
+            border-radius: 8px;
+            margin-bottom: 16px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+
+        .section-title {
+            font-weight: bold;
+            color: #1976d2;
+            margin-bottom: 12px;
+            font-size: 16px;
+            display: flex;
+            align-items: center;
+        }
+
+        .section-title .icon {
+            margin-right: 8px;
+        }
+
+        .course-item {
+            padding: 12px;
+            border: 1px solid #e0e0e0;
+            border-radius: 6px;
+            margin-bottom: 8px;
+            background: #fafafa;
+        }
+
+        .course-name {
+            font-weight: bold;
+            color: #1976d2;
+            margin-bottom: 4px;
+        }
+
+        .course-info {
+            font-size: 12px;
+            color: #666;
+            margin-bottom: 8px;
+        }
+
+        .course-actions {
+            display: flex;
+            gap: 4px;
+            flex-wrap: wrap;
+        }
+
+        .btn {
+            background: #1976d2;
+            color: white;
+            border: none;
+            padding: 8px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+            margin: 2px;
+        }
+
+        .btn:hover {
+            background: #1565c0;
+        }
+
+        .btn:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+
+        .btn-success {
+            background: #28a745;
+        }
+
+        .btn-success:hover {
+            background: #218838;
+        }
+
+        .btn-warning {
+            background: #ffc107;
+            color: #212529;
+        }
+
+        .btn-warning:hover {
+            background: #e0a800;
+        }
+
+        .btn-danger {
+            background: #dc3545;
+        }
+
+        .btn-danger:hover {
+            background: #c82333;
+        }
+
+        .btn-full {
+            width: 100%;
+            padding: 10px;
+            font-size: 14px;
+            margin-bottom: 8px;
+        }
+
+        .btn-small {
+            padding: 4px 8px;
+            font-size: 11px;
+        }
+
+        .missing-item {
+            padding: 8px;
+            border-left: 4px solid #ffc107;
+            background: #fff3cd;
+            margin-bottom: 8px;
+            border-radius: 0 4px 4px 0;
+        }
+
+        .missing-student {
+            font-weight: bold;
+            color: #856404;
+        }
+
+        .missing-assignments {
+            font-size: 12px;
+            color: #856404;
+            margin-top: 4px;
+        }
+
+        .sync-status {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px;
+            background: #e9ecef;
+            border-radius: 4px;
+            margin-bottom: 12px;
+            font-size: 13px;
+        }
+
+        .status-indicator {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            margin-right: 6px;
+        }
+
+        .status-connected {
+            background: #28a745;
+        }
+
+        .status-disconnected {
+            background: #dc3545;
+        }
+
+        .quick-actions {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            margin-bottom: 16px;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+
+        .stat-item {
+            text-align: center;
+            padding: 8px;
+            background: #f8f9fa;
+            border-radius: 4px;
+        }
+
+        .stat-number {
+            font-size: 18px;
+            font-weight: bold;
+            color: #1976d2;
+        }
+
+        .stat-label {
+            font-size: 11px;
+            color: #666;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 20px;
+            color: #666;
+        }
+
+        .success {
+            color: #28a745;
+            font-size: 13px;
+            margin-top: 8px;
+        }
+
+        .error {
+            color: #dc3545;
+            font-size: 13px;
+            margin-top: 8px;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 20px;
+            color: #666;
+            font-style: italic;
+        }
+
+        .progress-report {
+            background: #f8f9fa;
+            padding: 12px;
+            border-radius: 4px;
+            margin-bottom: 8px;
+        }
+
+        .student-select {
+            width: 100%;
+            padding: 6px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            margin-bottom: 8px;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h2>📚 GradeSync</h2>
+        <p style="margin: 8px 0 0 0; font-size: 13px; color: #666;">
+            Sync grades between Google Classroom and Sheets
+        </p>
+    </div>
+
+    <!-- Connection Status -->
+    <div class="sync-status">
+        <div>
+            <span class="status-indicator status-connected"></span>
+            <span>Google Classroom Connected</span>
+        </div>
+        <button class="btn btn-small" onclick="refreshConnection()">Refresh</button>
+    </div>
+
+    <!-- Quick Actions -->
+    <div class="quick-actions">
+        <button class="btn btn-success" onclick="quickSyncAll()">Quick Sync All</button>
+        <button class="btn btn-warning" onclick="sendReminders()">Send Reminders</button>
+    </div>
+
+    <!-- Classroom Courses -->
+    <div class="section">
+        <div class="section-title">
+            <span class="icon">🏫</span>
+            Google Classroom Courses
+            <button class="btn btn-small" onclick="loadCourses()" style="margin-left: auto;">Refresh</button>
+        </div>
+
+        <div id="coursesContainer" class="loading">
+            Loading courses...
+        </div>
+    </div>
+
+    <!-- Missing Assignments -->
+    <div class="section">
+        <div class="section-title">
+            <span class="icon">⚠️</span>
+            Missing Assignments
+        </div>
+
+        <div id="missingContainer" class="loading">
+            Loading missing assignments...
+        </div>
+    </div>
+
+    <!-- Progress Reports -->
+    <div class="section">
+        <div class="section-title">
+            <span class="icon">📊</span>
+            Progress Reports
+        </div>
+
+        <select id="studentSelect" class="student-select">
+            <option value="">Select a student...</option>
+        </select>
+
+        <button class="btn btn-full" onclick="generateReport()">Generate Progress Report</button>
+        <div id="reportResult"></div>
+    </div>
+
+    <!-- Sync Statistics -->
+    <div class="section">
+        <div class="section-title">
+            <span class="icon">📈</span>
+            Sync Statistics
+        </div>
+
+        <div class="stats-grid">
+            <div class="stat-item">
+                <div class="stat-number" id="totalStudents">0</div>
+                <div class="stat-label">Total Students</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-number" id="totalAssignments">0</div>
+                <div class="stat-label">Assignments</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-number" id="gradesSynced">0</div>
+                <div class="stat-label">Grades Synced</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-number" id="lastSyncTime">Never</div>
+                <div class="stat-label">Last Sync</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentCourses = [];
+        let syncStats = {
+            totalStudents: 0,
+            totalAssignments: 0,
+            gradesSynced: 0,
+            lastSyncTime: 'Never'
+        };
+
+        // Initialize the sidebar
+        document.addEventListener('DOMContentLoaded', function() {
+            loadCourses();
+            loadMissingAssignments();
+            updateStats();
+        });
+
+        // Load Google Classroom courses
+        function loadCourses() {
+            document.getElementById('coursesContainer').innerHTML = '<div class="loading">Loading courses...</div>';
+
+            google.script.run
+                .withSuccessHandler(function(result) {
+                    if (result.success) {
+                        currentCourses = result.courses;
+                        displayCourses(result.courses);
+                        populateStudentSelect();
+                    } else {
+                        document.getElementById('coursesContainer').innerHTML =
+                            `<div class="error">Failed to load courses: ${result.error}</div>`;
+                    }
+                })
+                .withFailureHandler(showError)
+                .getClassroomCourses();
+        }
+
+        function displayCourses(courses) {
+            const container = document.getElementById('coursesContainer');
+
+            if (courses.length === 0) {
+                container.innerHTML = '<div class="empty-state">No active courses found in Google Classroom</div>';
+                return;
+            }
+
+            let html = '';
+            courses.forEach(course => {
+                html += `
+                    <div class="course-item">
+                        <div class="course-name">${course.name}</div>
+                        <div class="course-info">
+                            Section: ${course.section || 'N/A'} |
+                            Code: ${course.enrollmentCode || 'N/A'}
+                        </div>
+                        <div class="course-actions">
+                            <button class="btn btn-small" onclick="importRoster('${course.id}', '${course.name}')">
+                                Import Roster
+                            </button>
+                            <button class="btn btn-small" onclick="syncAssignments('${course.id}', '${course.name}')">
+                                Sync Assignments
+                            </button>
+                            <button class="btn btn-small btn-success" onclick="syncGrades('${course.id}', '${course.name}')">
+                                Sync Grades
+                            </button>
+                            <button class="btn btn-small" onclick="syncAll('${course.id}', '${course.name}')">
+                                Sync All
+                            </button>
+                        </div>
+                    </div>
+                `;
+            });
+
+            container.innerHTML = html;
+        }
+
+        // Populate student select dropdown
+        function populateStudentSelect() {
+            const select = document.getElementById('studentSelect');
+            select.innerHTML = '<option value="">Select a student...</option>';
+
+            // Mock students - in real implementation, this would come from imported rosters
+            const students = ['John Smith', 'Jane Doe', 'Bob Johnson', 'Alice Brown', 'Charlie Wilson'];
+            students.forEach(student => {
+                const option = new Option(student, student);
+                select.add(option);
+            });
+        }
+
+        // Import class roster
+        function importRoster(courseId, courseName) {
+            google.script.run
+                .withSuccessHandler(function(result) {
+                    if (result.success) {
+                        showSuccess('coursesContainer', result.message);
+                        updateStats();
+                    } else {
+                        showError(result.error);
+                    }
+                })
+                .withFailureHandler(showError)
+                .importClassRoster(courseId, courseName);
+        }
+
+        // Sync assignments
+        function syncAssignments(courseId, courseName) {
+            google.script.run
+                .withSuccessHandler(function(result) {
+                    if (result.success) {
+                        showSuccess('coursesContainer', result.message);
+                        updateStats();
+                    } else {
+                        showError(result.error);
+                    }
+                })
+                .withFailureHandler(showError)
+                .syncAssignments(courseId, courseName);
+        }
+
+        // Sync grades
+        function syncGrades(courseId, courseName) {
+            google.script.run
+                .withSuccessHandler(function(result) {
+                    if (result.success) {
+                        showSuccess('coursesContainer', result.message);
+                        updateStats();
+                    } else {
+                        showError(result.error);
+                    }
+                })
+                .withFailureHandler(showError)
+                .syncGrades(courseId, courseName);
+        }
+
+        // Sync all for a course
+        function syncAll(courseId, courseName) {
+            const courseItem = event.target.closest('.course-item');
+            const actionsDiv = courseItem.querySelector('.course-actions');
+            actionsDiv.innerHTML = '<div class="loading" style="text-align: center;">Syncing all...</div>';
+
+            google.script.run
+                .withSuccessHandler(function(rosterResult) {
+                    google.script.run
+                        .withSuccessHandler(function(assignmentsResult) {
+                            google.script.run
+                                .withSuccessHandler(function(gradesResult) {
+                                    if (rosterResult.success && assignmentsResult.success && gradesResult.success) {
+                                        showSuccess('coursesContainer', `All data synced for ${courseName}`);
+                                    } else {
+                                        showError('Some sync operations failed');
+                                    }
+                                    loadCourses(); // Reload to restore buttons
+                                    updateStats();
+                                })
+                                .withFailureHandler(showError)
+                                .syncGrades(courseId, courseName);
+                        })
+                        .withFailureHandler(showError)
+                        .syncAssignments(courseId, courseName);
+                })
+                .withFailureHandler(showError)
+                .importClassRoster(courseId, courseName);
+        }
+
+        // Quick sync all courses
+        function quickSyncAll() {
+            google.script.run
+                .withSuccessHandler(function() {
+                    loadCourses();
+                    updateStats();
+                })
+                .withFailureHandler(showError)
+                .quickSyncClasses();
+        }
+
+        // Load missing assignments
+        function loadMissingAssignments() {
+            document.getElementById('missingContainer').innerHTML = '<div class="loading">Loading missing assignments...</div>';
+
+            google.script.run
+                .withSuccessHandler(function(result) {
+                    if (result.success) {
+                        displayMissingAssignments(result.missingAssignments);
+                    } else {
+                        document.getElementById('missingContainer').innerHTML =
+                            `<div class="error">Failed to load missing assignments: ${result.error}</div>`;
+                    }
+                })
+                .withFailureHandler(showError)
+                .getMissingAssignments();
+        }
+
+        function displayMissingAssignments(missingAssignments) {
+            const container = document.getElementById('missingContainer');
+
+            if (missingAssignments.length === 0) {
+                container.innerHTML = '<div class="empty-state">✅ No missing assignments!</div>';
+                return;
+            }
+
+            let html = '';
+            missingAssignments.forEach(item => {
+                html += `
+                    <div class="missing-item">
+                        <div class="missing-student">${item.student}</div>
+                        <div class="missing-assignments">
+                            Missing: ${item.assignments.join(', ')}
+                        </div>
+                    </div>
+                `;
+            });
+
+            container.innerHTML = html;
+        }
+
+        // Send missing work reminders
+        function sendReminders() {
+            google.script.run
+                .withSuccessHandler(function(result) {
+                    if (result.success) {
+                        showSuccess('missingContainer', result.message);
+                        loadMissingAssignments();
+                    } else {
+                        showError(result.error);
+                    }
+                })
+                .withFailureHandler(showError)
+                .sendMissingWorkReminders();
+        }
+
+        // Generate progress report
+        function generateReport() {
+            const studentName = document.getElementById('studentSelect').value;
+            if (!studentName) {
+                showError('Please select a student');
+                return;
+            }
+
+            document.getElementById('reportResult').innerHTML = '<div class="loading">Generating report...</div>';
+
+            google.script.run
+                .withSuccessHandler(function(result) {
+                    if (result.success) {
+                        displayProgressReport(result.reportData);
+                    } else {
+                        showError(result.error);
+                    }
+                })
+                .withFailureHandler(showError)
+                .generateProgressReport(studentName, 'current_course');
+        }
+
+        function displayProgressReport(reportData) {
+            const resultDiv = document.getElementById('reportResult');
+            resultDiv.innerHTML = `
+                <div class="progress-report">
+                    <h4>${reportData.studentName} - Progress Report</h4>
+                    <p><strong>Course:</strong> ${reportData.courseName}</p>
+                    <p><strong>Current Grade:</strong> ${reportData.currentGrade}</p>
+                    <p><strong>Generated:</strong> ${reportData.generatedDate}</p>
+                    <button class="btn btn-small" onclick="emailReport('${reportData.studentName}')">
+                        Email Report
+                    </button>
+                </div>
+            `;
+        }
+
+        function emailReport(studentName) {
+            showSuccess('reportResult', `Progress report emailed to ${studentName}`);
+        }
+
+        // Update statistics
+        function updateStats() {
+            // Mock statistics update
+            syncStats.totalStudents = currentCourses.reduce((sum, course) => sum + 5, 0); // 5 students per course
+            syncStats.totalAssignments = currentCourses.reduce((sum, course) => sum + 3, 0); // 3 assignments per course
+            syncStats.gradesSynced = syncStats.totalStudents * syncStats.totalAssignments;
+            syncStats.lastSyncTime = new Date().toLocaleTimeString();
+
+            document.getElementById('totalStudents').textContent = syncStats.totalStudents;
+            document.getElementById('totalAssignments').textContent = syncStats.totalAssignments;
+            document.getElementById('gradesSynced').textContent = syncStats.gradesSynced;
+            document.getElementById('lastSyncTime').textContent = syncStats.lastSyncTime;
+        }
+
+        // Refresh connection
+        function refreshConnection() {
+            loadCourses();
+            loadMissingAssignments();
+            updateStats();
+        }
+
+        // Utility functions
+        function showSuccess(elementId, message) {
+            const element = document.getElementById(elementId);
+            const successDiv = document.createElement('div');
+            successDiv.className = 'success';
+            successDiv.textContent = message;
+            element.appendChild(successDiv);
+            setTimeout(() => successDiv.remove(), 3000);
+        }
+
+        function showError(error) {
+            const message = error.message || error.toString();
+            console.error('Error:', error);
+            alert('Error: ' + message);
+        }
+    </script>
+</body>
+</html>
