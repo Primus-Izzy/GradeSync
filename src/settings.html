@@ -238,13 +238,10 @@ ASSIGNMENT PERFORMANCE:
 MISSING ASSIGNMENTS:
 {{MISSING_ASSIGNMENTS}}
 
-TEACHER COMMENTS:
-{{TEACHER_COMMENTS}}
-
 For questions about this report, please contact:
 {{TEACHER_NAME}}
 {{TEACHER_EMAIL}}</textarea>
-                    <small>Use variables: {{STUDENT_NAME}}, {{COURSE_NAME}}, {{CURRENT_GRADE}}, {{REPORT_DATE}}, {{ASSIGNMENT_DETAILS}}, {{MISSING_ASSIGNMENTS}}, {{TEACHER_COMMENTS}}, {{TEACHER_NAME}}, {{TEACHER_EMAIL}}, {{SCHOOL_NAME}}</small>
+                    <small>Use variables: {{STUDENT_NAME}}, {{COURSE_NAME}}, {{CURRENT_GRADE}}, {{REPORT_DATE}}, {{ASSIGNMENT_DETAILS}}, {{MISSING_ASSIGNMENTS}}, {{TEACHER_NAME}}, {{TEACHER_EMAIL}}, {{SCHOOL_NAME}}</small>
                 </div>
 
                 <div class="variable-list">
@@ -255,7 +252,6 @@ For questions about this report, please contact:
                     {{REPORT_DATE}} - Date the report was generated<br>
                     {{ASSIGNMENT_DETAILS}} - Detailed assignment performance<br>
                     {{MISSING_ASSIGNMENTS}} - List of missing assignments<br>
-                    {{TEACHER_COMMENTS}} - Your custom comments<br>
                     {{TEACHER_NAME}} - Your name<br>
                     {{TEACHER_EMAIL}} - Your email address<br>
                     {{SCHOOL_NAME}} - Your school name
@@ -273,6 +269,8 @@ For questions about this report, please contact:
     </div>
 
     <script>
+        function escapeHtml(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function(c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+
         // Load current settings when dialog opens
         document.addEventListener('DOMContentLoaded', function() {
             loadCurrentSettings();
@@ -325,9 +323,6 @@ ASSIGNMENT PERFORMANCE:
 
 MISSING ASSIGNMENTS:
 {{MISSING_ASSIGNMENTS}}
-
-TEACHER COMMENTS:
-{{TEACHER_COMMENTS}}
 
 For questions about this report, please contact:
 {{TEACHER_NAME}}
@@ -393,12 +388,12 @@ For questions about this report, please contact:
 
         function showSuccess(message) {
             const resultDiv = document.getElementById('settingsResult');
-            resultDiv.innerHTML = `<div class="success">${message}</div>`;
+            resultDiv.innerHTML = `<div class="success">${escapeHtml(message)}</div>`;
         }
 
         function showError(message) {
             const resultDiv = document.getElementById('settingsResult');
-            resultDiv.innerHTML = `<div class="error">${message}</div>`;
+            resultDiv.innerHTML = `<div class="error">${escapeHtml(message)}</div>`;
         }
 
         // Handle Enter key in form fields (but not in textareas)

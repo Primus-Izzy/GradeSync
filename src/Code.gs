@@ -1,7 +1,15 @@
 /**
  * GradeSync - A Google Sheets add-on for syncing grades between Google Classroom and Google Sheets
  * Author: Isreal Oyarinde
+ *
+ * All Classroom data is read live through the Classroom Advanced Service using
+ * the signed-in teacher's own credentials. Nothing is generated, sampled or
+ * simulated: if the Classroom API cannot be reached, the failure is surfaced and
+ * nothing is written to the spreadsheet.
  */
+
+/** Maximum coursework items fetched per course (each one costs an API call for submissions). */
+const GS_MAX_COURSEWORK = 60;
 
 /**
  * Creates menu when add-on is installed
@@ -15,11 +23,11 @@ function onInstall(e) {
  */
 function onOpen() {
   SpreadsheetApp.getUi()
-    .createAddonMenu('GradeSync')
+    .createAddonMenu()
     .addItem('Open GradeSync', 'openSidebar')
     .addSeparator()
     .addItem('Quick Sync Classes', 'quickSyncClasses')
-    .addItem('Send Missing Work Reminders', 'sendMissingWorkReminders')
+    .addItem('Send Missing Work Reminders', 'sendMissingWorkRemindersFromMenu')
     .addSeparator()
     .addItem('Settings', 'showSettings')
     .addItem('Help', 'showHelp')
@@ -44,13 +52,14 @@ function openSidebar() {
 function showHelp() {
   const ui = SpreadsheetApp.getUi();
   ui.alert('GradeSync Help',
-    'GradeSync helps you manage grades between Google Classroom and Google Sheets:\n\n' +
+    'GradeSync reads your Google Classroom courses with your own account:\n\n' +
     '• Import class rosters from Google Classroom\n' +
-    '• Sync assignments and grades automatically\n' +
-    '• Generate and email progress reports\n' +
-    '• Send missing work reminders\n' +
-    '• Import/export rubrics\n\n' +
-    'Note: This add-on requires Google Classroom API access.',
+    '• Sync assignments and grades from Google Classroom\n' +
+    '• Generate progress reports from real submission data\n' +
+    '• Email missing work reminders to students\n\n' +
+    'Only courses where you are a teacher are listed. Student email addresses\n' +
+    'come from Classroom; reminders are sent from your own Google account and\n' +
+    'count against your daily Apps Script mail quota.',
     ui.ButtonSet.OK);
 }
 
@@ -67,41 +76,189 @@ function showSettings() {
 }
 
 /**
- * Gets available Google Classroom courses
+ * Turns a Classroom API failure into a message a teacher can act on.
+ */
+function describeClassroomError_(error) {
+  const message = error && error.message ? error.message : String(error);
+
+  if (/not.*enabled|has not been used|accessNotConfigured/i.test(message)) {
+    return 'The Google Classroom API is not enabled for this script. Enable the ' +
+           'Classroom advanced service in the Apps Script editor and try again. (' + message + ')';
+  }
+  if (/permission|forbidden|403/i.test(message)) {
+    return 'Google Classroom denied access with this account. Make sure you are signed in ' +
+           'as the teacher who owns these courses. (' + message + ')';
+  }
+  if (/quota|rate limit|429/i.test(message)) {
+    return 'Google Classroom rate limit reached. Wait a minute and try again. (' + message + ')';
+  }
+  return 'Google Classroom request failed: ' + message;
+}
+
+/**
+ * Gets the courses where the signed-in user is a teacher.
  */
 function getClassroomCourses() {
   try {
-    // Note: In a real implementation, you would need to enable the Classroom Advanced Service
-    // For this demo, we'll return mock data
-    const mockCourses = [
-      { id: '123456789', name: 'Math 101 - Period 1', section: 'Period 1', enrollmentCode: 'abc123' },
-      { id: '234567890', name: 'Math 101 - Period 3', section: 'Period 3', enrollmentCode: 'def456' },
-      { id: '345678901', name: 'Algebra II - Period 5', section: 'Period 5', enrollmentCode: 'ghi789' }
-    ];
+    const courses = [];
+    let pageToken = null;
+
+    do {
+      const response = Classroom.Courses.list({
+        courseStates: ['ACTIVE'],
+        teacherId: 'me',
+        pageSize: 100,
+        pageToken: pageToken
+      });
+
+      (response.courses || []).forEach(course => {
+        courses.push({
+          id: course.id,
+          name: course.name,
+          section: course.section || '',
+          enrollmentCode: course.enrollmentCode || ''
+        });
+      });
+
+      pageToken = response.nextPageToken;
+    } while (pageToken);
 
     return {
       success: true,
-      courses: mockCourses
+      courses: courses,
+      message: courses.length === 0
+        ? 'No active Google Classroom courses found for this account. GradeSync only lists courses where you are a teacher.'
+        : `Found ${courses.length} active course${courses.length === 1 ? '' : 's'}.`
     };
-
-    // Actual implementation would be:
-    // const courses = Classroom.Courses.list({
-    //   courseStates: ['ACTIVE'],
-    //   teacherId: 'me'
-    // });
-    //
-    // return {
-    //   success: true,
-    //   courses: courses.courses || []
-    // };
 
   } catch (error) {
+    console.error('Error listing Classroom courses:', error);
     return {
       success: false,
-      error: 'Unable to access Google Classroom. Please ensure the Classroom API is enabled and you have the necessary permissions.',
-      details: error.toString()
+      error: describeClassroomError_(error)
     };
   }
+}
+
+/**
+ * Fetches every student on a course. Throws on API failure.
+ */
+function fetchCourseStudents_(courseId) {
+  const students = [];
+  let pageToken = null;
+
+  do {
+    const response = Classroom.Courses.Students.list(courseId, {
+      pageSize: 100,
+      pageToken: pageToken
+    });
+
+    (response.students || []).forEach(student => {
+      const profile = student.profile || {};
+      students.push({
+        userId: student.userId,
+        name: (profile.name && profile.name.fullName) || student.userId,
+        email: profile.emailAddress || ''
+      });
+    });
+
+    pageToken = response.nextPageToken;
+  } while (pageToken);
+
+  return students;
+}
+
+/**
+ * Fetches coursework for a course, newest first. Throws on API failure.
+ */
+function fetchCourseWork_(courseId) {
+  const work = [];
+  let pageToken = null;
+
+  do {
+    const response = Classroom.Courses.CourseWork.list(courseId, {
+      courseWorkStates: ['PUBLISHED'],
+      pageSize: 100,
+      pageToken: pageToken
+    });
+
+    (response.courseWork || []).forEach(item => {
+      work.push({
+        id: item.id,
+        title: item.title,
+        dueDate: buildDueDate_(item.dueDate, item.dueTime),
+        maxPoints: typeof item.maxPoints === 'number' ? item.maxPoints : '',
+        workType: item.workType || 'ASSIGNMENT'
+      });
+    });
+
+    pageToken = response.nextPageToken;
+  } while (pageToken);
+
+  return work.slice(0, GS_MAX_COURSEWORK);
+}
+
+/**
+ * Classroom returns due dates as a {year, month, day} object plus an optional
+ * time. Returns a Date, or '' when the assignment has no due date.
+ */
+function buildDueDate_(dueDate, dueTime) {
+  if (!dueDate || !dueDate.year) return '';
+  const hours = dueTime && typeof dueTime.hours === 'number' ? dueTime.hours : 23;
+  const minutes = dueTime && typeof dueTime.minutes === 'number' ? dueTime.minutes : 59;
+  return new Date(dueDate.year, dueDate.month - 1, dueDate.day, hours, minutes);
+}
+
+/**
+ * Fetches every student submission for one coursework item. Throws on failure.
+ */
+function fetchSubmissions_(courseId, courseWorkId) {
+  const submissions = [];
+  let pageToken = null;
+
+  do {
+    const response = Classroom.Courses.CourseWork.StudentSubmissions.list(courseId, courseWorkId, {
+      pageSize: 100,
+      pageToken: pageToken
+    });
+
+    (response.studentSubmissions || []).forEach(submission => {
+      submissions.push({
+        userId: submission.userId,
+        state: submission.state,
+        late: submission.late === true,
+        assignedGrade: typeof submission.assignedGrade === 'number' ? submission.assignedGrade : null,
+        draftGrade: typeof submission.draftGrade === 'number' ? submission.draftGrade : null
+      });
+    });
+
+    pageToken = response.nextPageToken;
+  } while (pageToken);
+
+  return submissions;
+}
+
+/**
+ * A submission counts as missing when it has not been handed in or returned and
+ * its due date has passed.
+ */
+function isMissing_(submission, dueDate) {
+  if (submission.state === 'TURNED_IN' || submission.state === 'RETURNED') return false;
+  if (!dueDate) return false;
+  return dueDate.getTime() < Date.now();
+}
+
+/**
+ * Returns the sheet with the given name, creating it if needed, and clears it.
+ */
+function prepareSheet_(spreadsheet, sheetName) {
+  let sheet = spreadsheet.getSheetByName(sheetName);
+  if (sheet) {
+    sheet.clear();
+  } else {
+    sheet = spreadsheet.insertSheet(sheetName);
+  }
+  return sheet;
 }
 
 /**
@@ -109,69 +266,43 @@ function getClassroomCourses() {
  */
 function importClassRoster(courseId, courseName) {
   try {
+    const students = fetchCourseStudents_(courseId);
+
     const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
-
-    // Create or get the roster sheet
-    let rosterSheet;
     const sheetName = `${courseName} - Roster`;
+    const sheet = prepareSheet_(spreadsheet, sheetName);
 
-    try {
-      rosterSheet = spreadsheet.getSheetByName(sheetName);
-      rosterSheet.clear(); // Clear existing data
-    } catch (e) {
-      rosterSheet = spreadsheet.insertSheet(sheetName);
+    const headers = ['Classroom User ID', 'Student Name', 'Email'];
+    const headerRange = sheet.getRange(1, 1, 1, headers.length);
+    headerRange.setValues([headers]);
+    headerRange.setFontWeight('bold');
+
+    if (students.length > 0) {
+      const studentData = students.map(student => [student.userId, student.name, student.email]);
+      sheet.getRange(2, 1, studentData.length, headers.length).setValues(studentData);
     }
 
-    // Mock student data - in real implementation, this would come from Classroom API
-    const mockStudents = [
-      { name: 'John Smith', email: 'john.smith@school.edu', studentId: '001' },
-      { name: 'Jane Doe', email: 'jane.doe@school.edu', studentId: '002' },
-      { name: 'Bob Johnson', email: 'bob.johnson@school.edu', studentId: '003' },
-      { name: 'Alice Brown', email: 'alice.brown@school.edu', studentId: '004' },
-      { name: 'Charlie Wilson', email: 'charlie.wilson@school.edu', studentId: '005' }
-    ];
+    sheet.autoResizeColumns(1, headers.length);
 
-    // Set up headers
-    const headers = ['Student ID', 'Student Name', 'Email', 'Current Grade', 'Missing Assignments'];
-    rosterSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    rosterSheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
-
-    // Add student data
-    const studentData = mockStudents.map(student => [
-      student.studentId,
-      student.name,
-      student.email,
-      '', // Current grade - to be calculated
-      0   // Missing assignments count
-    ]);
-
-    if (studentData.length > 0) {
-      rosterSheet.getRange(2, 1, studentData.length, headers.length).setValues(studentData);
-    }
-
-    // Auto-resize columns
-    rosterSheet.autoResizeColumns(1, headers.length);
-
-    // Store course info in sheet properties
-    const properties = PropertiesService.getDocumentProperties();
-    properties.setProperty(`COURSE_${courseId}`, JSON.stringify({
+    PropertiesService.getDocumentProperties().setProperty(`COURSE_${courseId}`, JSON.stringify({
       name: courseName,
       sheetName: sheetName,
       lastSync: new Date().toISOString()
     }));
 
+    const withoutEmail = students.filter(s => !s.email).length;
+
     return {
       success: true,
-      message: `Imported ${studentData.length} students to sheet "${sheetName}"`,
+      message: `Imported ${students.length} student${students.length === 1 ? '' : 's'} to "${sheetName}"` +
+               (withoutEmail ? ` (${withoutEmail} without an email address)` : ''),
       sheetName: sheetName,
-      studentCount: studentData.length
+      studentCount: students.length
     };
 
   } catch (error) {
-    return {
-      success: false,
-      error: error.toString()
-    };
+    console.error('Error importing roster:', error);
+    return { success: false, error: describeClassroomError_(error) };
   }
 }
 
@@ -180,141 +311,135 @@ function importClassRoster(courseId, courseName) {
  */
 function syncAssignments(courseId, courseName) {
   try {
+    const courseWork = fetchCourseWork_(courseId);
+    const students = fetchCourseStudents_(courseId);
+    const studentCount = students.length;
+
+    const rows = [];
+    for (let i = 0; i < courseWork.length; i++) {
+      const item = courseWork[i];
+      const submissions = fetchSubmissions_(courseId, item.id);
+      const turnedIn = submissions.filter(s => s.state === 'TURNED_IN' || s.state === 'RETURNED').length;
+      const graded = submissions.filter(s => s.assignedGrade !== null).length;
+
+      rows.push([
+        item.id,
+        item.title,
+        item.dueDate,
+        item.maxPoints,
+        item.workType,
+        `${turnedIn} of ${studentCount}`,
+        `${graded} of ${studentCount}`
+      ]);
+    }
+
     const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
-
-    // Create or get the assignments sheet
-    let assignmentsSheet;
     const sheetName = `${courseName} - Assignments`;
+    const sheet = prepareSheet_(spreadsheet, sheetName);
 
-    try {
-      assignmentsSheet = spreadsheet.getSheetByName(sheetName);
-      assignmentsSheet.clear();
-    } catch (e) {
-      assignmentsSheet = spreadsheet.insertSheet(sheetName);
+    const headers = ['Assignment ID', 'Title', 'Due Date', 'Max Points', 'Type', 'Turned In', 'Graded'];
+    const headerRange = sheet.getRange(1, 1, 1, headers.length);
+    headerRange.setValues([headers]);
+    headerRange.setFontWeight('bold');
+
+    if (rows.length > 0) {
+      sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
     }
 
-    // Mock assignment data
-    const mockAssignments = [
-      {
-        id: 'assign1',
-        title: 'Chapter 1 Quiz',
-        dueDate: new Date('2024-01-15'),
-        points: 20,
-        type: 'QUIZ_ASSIGNMENT'
-      },
-      {
-        id: 'assign2',
-        title: 'Homework Set 1',
-        dueDate: new Date('2024-01-10'),
-        points: 10,
-        type: 'ASSIGNMENT'
-      },
-      {
-        id: 'assign3',
-        title: 'Mid-term Exam',
-        dueDate: new Date('2024-01-20'),
-        points: 100,
-        type: 'QUIZ_ASSIGNMENT'
-      }
-    ];
-
-    // Set up headers
-    const headers = ['Assignment ID', 'Title', 'Due Date', 'Points', 'Type', 'Submissions', 'Graded'];
-    assignmentsSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    assignmentsSheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
-
-    // Add assignment data
-    const assignmentData = mockAssignments.map(assignment => [
-      assignment.id,
-      assignment.title,
-      assignment.dueDate,
-      assignment.points,
-      assignment.type,
-      Math.floor(Math.random() * 25), // Mock submission count
-      Math.floor(Math.random() * 20)  // Mock graded count
-    ]);
-
-    if (assignmentData.length > 0) {
-      assignmentsSheet.getRange(2, 1, assignmentData.length, headers.length).setValues(assignmentData);
-    }
-
-    // Auto-resize columns
-    assignmentsSheet.autoResizeColumns(1, headers.length);
+    sheet.autoResizeColumns(1, headers.length);
 
     return {
       success: true,
-      message: `Synced ${assignmentData.length} assignments to sheet "${sheetName}"`,
+      message: rows.length === 0
+        ? `No published assignments found in "${courseName}".`
+        : `Synced ${rows.length} assignment${rows.length === 1 ? '' : 's'} to "${sheetName}"`,
       sheetName: sheetName,
-      assignmentCount: assignmentData.length
+      assignmentCount: rows.length
     };
 
   } catch (error) {
-    return {
-      success: false,
-      error: error.toString()
-    };
+    console.error('Error syncing assignments:', error);
+    return { success: false, error: describeClassroomError_(error) };
   }
 }
 
 /**
- * Syncs grades from Google Classroom
+ * Syncs grades from Google Classroom. Only grades a teacher has actually
+ * assigned are written; ungraded submissions are left blank.
  */
 function syncGrades(courseId, courseName) {
   try {
-    const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+    const students = fetchCourseStudents_(courseId);
+    const courseWork = fetchCourseWork_(courseId);
 
-    // Create or get the grades sheet
-    let gradesSheet;
-    const sheetName = `${courseName} - Grades`;
-
-    try {
-      gradesSheet = spreadsheet.getSheetByName(sheetName);
-      gradesSheet.clear();
-    } catch (e) {
-      gradesSheet = spreadsheet.insertSheet(sheetName);
+    if (students.length === 0) {
+      return { success: true, message: `No students enrolled in "${courseName}".`, studentCount: 0 };
     }
 
-    // Mock grade data
-    const students = ['John Smith', 'Jane Doe', 'Bob Johnson', 'Alice Brown', 'Charlie Wilson'];
-    const assignments = ['Chapter 1 Quiz', 'Homework Set 1', 'Mid-term Exam'];
-
-    // Set up headers
-    const headers = ['Student Name', ...assignments, 'Current Average'];
-    gradesSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    gradesSheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
-
-    // Generate mock grade data
-    const gradeData = students.map(student => {
-      const grades = assignments.map(() => Math.floor(Math.random() * 40) + 60); // Grades between 60-100
-      const average = Math.round(grades.reduce((sum, grade) => sum + grade, 0) / grades.length);
-      return [student, ...grades, average];
+    // gradesByStudent[userId][courseWorkIndex] = assignedGrade or ''
+    const gradesByStudent = {};
+    students.forEach(student => {
+      gradesByStudent[student.userId] = new Array(courseWork.length).fill('');
     });
 
-    if (gradeData.length > 0) {
-      gradesSheet.getRange(2, 1, gradeData.length, headers.length).setValues(gradeData);
+    const maxPoints = courseWork.map(item => (typeof item.maxPoints === 'number' ? item.maxPoints : null));
+
+    for (let i = 0; i < courseWork.length; i++) {
+      const submissions = fetchSubmissions_(courseId, courseWork[i].id);
+      submissions.forEach(submission => {
+        if (submission.assignedGrade === null) return;
+        if (!gradesByStudent[submission.userId]) return;
+        gradesByStudent[submission.userId][i] = submission.assignedGrade;
+      });
     }
 
-    // Format grade columns
-    if (gradeData.length > 0) {
-      const gradeRange = gradesSheet.getRange(2, 2, gradeData.length, assignments.length + 1);
-      gradeRange.setNumberFormat('0');
-    }
+    const rows = students.map(student => {
+      const grades = gradesByStudent[student.userId];
 
-    // Auto-resize columns
-    gradesSheet.autoResizeColumns(1, headers.length);
+      // Percentage average across the assignments this student has a grade for
+      // and where the assignment has a points value. Blank when there are none.
+      let earned = 0;
+      let possible = 0;
+      for (let i = 0; i < grades.length; i++) {
+        if (grades[i] === '' || maxPoints[i] === null || maxPoints[i] === 0) continue;
+        earned += grades[i];
+        possible += maxPoints[i];
+      }
+      const average = possible > 0 ? Math.round((earned / possible) * 1000) / 10 : '';
+
+      return [student.name, ...grades, average];
+    });
+
+    const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+    const sheetName = `${courseName} - Grades`;
+    const sheet = prepareSheet_(spreadsheet, sheetName);
+
+    const headers = ['Student Name', ...courseWork.map(item => item.title), 'Average %'];
+    const headerRange = sheet.getRange(1, 1, 1, headers.length);
+    headerRange.setValues([headers]);
+    headerRange.setFontWeight('bold');
+
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+
+    if (courseWork.length > 0) {
+      sheet.getRange(2, 2, rows.length, courseWork.length).setNumberFormat('0.##');
+    }
+    sheet.getRange(2, headers.length, rows.length, 1).setNumberFormat('0.0');
+
+    sheet.autoResizeColumns(1, headers.length);
 
     return {
       success: true,
-      message: `Synced grades for ${gradeData.length} students to sheet "${sheetName}"`,
+      message: `Synced grades for ${rows.length} student${rows.length === 1 ? '' : 's'} across ` +
+               `${courseWork.length} assignment${courseWork.length === 1 ? '' : 's'} to "${sheetName}". ` +
+               'Blank cells mean no grade has been assigned in Classroom.',
       sheetName: sheetName,
-      studentCount: gradeData.length
+      studentCount: rows.length
     };
 
   } catch (error) {
-    return {
-      success: false,
-      error: error.toString()
-    };
+    console.error('Error syncing grades:', error);
+    return { success: false, error: describeClassroomError_(error) };
   }
 }
 
@@ -322,10 +447,18 @@ function syncGrades(courseId, courseName) {
  * Quick sync for all classes
  */
 function quickSyncClasses() {
+  const ui = SpreadsheetApp.getUi();
+
   try {
     const coursesResult = getClassroomCourses();
     if (!coursesResult.success) {
-      throw new Error(coursesResult.error);
+      ui.alert('Sync Error', coursesResult.error, ui.ButtonSet.OK);
+      return;
+    }
+
+    if (coursesResult.courses.length === 0) {
+      ui.alert('Quick Sync', coursesResult.message, ui.ButtonSet.OK);
+      return;
     }
 
     let syncCount = 0;
@@ -338,130 +471,358 @@ function quickSyncClasses() {
 
       if (rosterResult.success && assignmentsResult.success && gradesResult.success) {
         syncCount++;
-        results.push(`✓ ${course.name}: Synced successfully`);
+        results.push(`✓ ${course.name}: synced`);
       } else {
-        results.push(`✗ ${course.name}: Sync failed`);
+        const failure = [rosterResult, assignmentsResult, gradesResult].filter(r => !r.success)[0];
+        results.push(`✗ ${course.name}: ${failure.error}`);
       }
     });
 
-    const ui = SpreadsheetApp.getUi();
     ui.alert('Quick Sync Complete',
-      `Synced ${syncCount} out of ${coursesResult.courses.length} classes.\n\n${results.join('\n')}`,
+      `Synced ${syncCount} of ${coursesResult.courses.length} classes.\n\n${results.join('\n')}`,
       ui.ButtonSet.OK);
 
   } catch (error) {
-    SpreadsheetApp.getUi().alert('Sync Error', error.toString(), SpreadsheetApp.getUi().ButtonSet.OK);
+    ui.alert('Sync Error', describeClassroomError_(error), ui.ButtonSet.OK);
   }
 }
 
 /**
- * Generates a progress report for a student
+ * Returns every student across every active course, for the sidebar dropdown.
  */
-function generateProgressReport(studentName, courseId) {
+function getAllStudents() {
   try {
-    // Mock progress report data
-    const reportData = {
-      studentName: studentName,
-      courseName: 'Math 101',
-      currentGrade: 'B+',
-      assignments: [
-        { name: 'Chapter 1 Quiz', grade: 85, outOf: 100, feedback: 'Good work on algebraic concepts' },
-        { name: 'Homework Set 1', grade: 9, outOf: 10, feedback: 'Show more work for partial credit' },
-        { name: 'Mid-term Exam', grade: 88, outOf: 100, feedback: 'Strong understanding demonstrated' }
-      ],
-      missingAssignments: ['Chapter 2 Homework'],
-      teacherComments: 'Student is making good progress. Encourage to ask questions during office hours.',
-      generatedDate: new Date().toLocaleDateString()
-    };
+    const coursesResult = getClassroomCourses();
+    if (!coursesResult.success) {
+      return { success: false, error: coursesResult.error };
+    }
+
+    const students = [];
+    for (let i = 0; i < coursesResult.courses.length; i++) {
+      const course = coursesResult.courses[i];
+      const courseStudents = fetchCourseStudents_(course.id);
+      courseStudents.forEach(student => {
+        students.push({
+          courseId: course.id,
+          courseName: course.name,
+          userId: student.userId,
+          name: student.name,
+          email: student.email
+        });
+      });
+    }
+
+    return { success: true, students: students };
+
+  } catch (error) {
+    console.error('Error listing students:', error);
+    return { success: false, error: describeClassroomError_(error) };
+  }
+}
+
+/**
+ * Builds a progress report for one student from their real submissions.
+ */
+function generateProgressReport(courseId, userId) {
+  try {
+    if (!courseId || !userId) {
+      return { success: false, error: 'Select a student before generating a report.' };
+    }
+
+    const students = fetchCourseStudents_(courseId);
+    const student = students.filter(s => s.userId === userId)[0];
+
+    if (!student) {
+      return { success: false, error: 'That student is no longer enrolled in this course.' };
+    }
+
+    const course = Classroom.Courses.get(courseId);
+    const courseWork = fetchCourseWork_(courseId);
+
+    const assignments = [];
+    const missingAssignments = [];
+    let earned = 0;
+    let possible = 0;
+
+    for (let i = 0; i < courseWork.length; i++) {
+      const item = courseWork[i];
+      const submissions = fetchSubmissions_(courseId, item.id);
+      const submission = submissions.filter(s => s.userId === userId)[0];
+      if (!submission) continue;
+
+      if (isMissing_(submission, item.dueDate)) {
+        missingAssignments.push(item.title);
+      }
+
+      if (submission.assignedGrade !== null) {
+        assignments.push({
+          name: item.title,
+          grade: submission.assignedGrade,
+          outOf: item.maxPoints === '' ? null : item.maxPoints,
+          late: submission.late
+        });
+
+        if (typeof item.maxPoints === 'number' && item.maxPoints > 0) {
+          earned += submission.assignedGrade;
+          possible += item.maxPoints;
+        }
+      }
+    }
+
+    const settings = getGradeSyncSettings();
 
     return {
       success: true,
-      reportData: reportData,
-      message: 'Progress report generated successfully'
+      reportData: {
+        studentName: student.name,
+        studentEmail: student.email,
+        courseId: courseId,
+        userId: userId,
+        courseName: course.name,
+        currentGrade: possible > 0 ? (Math.round((earned / possible) * 1000) / 10) + '%' : 'No graded work yet',
+        assignments: assignments,
+        missingAssignments: missingAssignments,
+        teacherName: settings.teacherName,
+        schoolName: settings.schoolName,
+        generatedDate: new Date().toLocaleDateString()
+      }
     };
 
   } catch (error) {
-    return {
-      success: false,
-      error: error.toString()
-    };
+    console.error('Error generating progress report:', error);
+    return { success: false, error: describeClassroomError_(error) };
   }
 }
 
 /**
- * Sends missing work reminders
+ * Applies the {{VARIABLE}} placeholders used by the settings templates.
  */
-function sendMissingWorkReminders() {
+function applyTemplate_(template, values) {
+  let output = template;
+  Object.keys(values).forEach(key => {
+    output = output.split('{{' + key + '}}').join(values[key]);
+  });
+  return output;
+}
+
+/**
+ * Emails a student their progress report. Sends only if the student has an
+ * email address on file in Classroom.
+ */
+function emailProgressReport(courseId, userId) {
   try {
-    // Mock missing work data
-    const missingWork = [
-      { student: 'John Smith', email: 'john.smith@school.edu', assignments: ['Chapter 2 Homework', 'Lab Report 1'] },
-      { student: 'Charlie Wilson', email: 'charlie.wilson@school.edu', assignments: ['Chapter 1 Quiz Retake'] }
-    ];
+    const reportResult = generateProgressReport(courseId, userId);
+    if (!reportResult.success) return reportResult;
 
-    let emailsSent = 0;
+    const report = reportResult.reportData;
 
-    missingWork.forEach(item => {
-      const subject = 'Missing Assignment Reminder';
-      const body = `Dear ${item.student},\n\n` +
-                   `This is a friendly reminder that you have the following missing assignments:\n\n` +
-                   item.assignments.map(assignment => `• ${assignment}`).join('\n') + '\n\n' +
-                   `Please complete and submit these assignments as soon as possible.\n\n` +
-                   `If you have any questions, please don't hesitate to ask.\n\n` +
-                   `Best regards,\nYour Teacher`;
+    if (!report.studentEmail) {
+      return {
+        success: false,
+        error: `${report.studentName} has no email address in Google Classroom, so no report was sent.`
+      };
+    }
 
-      try {
-        // In a real implementation, this would send actual emails
-        // MailApp.sendEmail(item.email, subject, body);
-        emailsSent++;
-      } catch (emailError) {
-        console.error(`Failed to send email to ${item.student}:`, emailError);
-      }
+    const settings = getGradeSyncSettings();
+    const template = settings.reportTemplate || defaultReportTemplate_();
+
+    const assignmentDetails = report.assignments.length > 0
+      ? report.assignments.map(a =>
+          `• ${a.name}: ${a.grade}${a.outOf !== null ? '/' + a.outOf : ''}${a.late ? ' (late)' : ''}`
+        ).join('\n')
+      : 'No graded assignments yet.';
+
+    const body = applyTemplate_(template, {
+      STUDENT_NAME: report.studentName,
+      COURSE_NAME: report.courseName,
+      CURRENT_GRADE: report.currentGrade,
+      REPORT_DATE: report.generatedDate,
+      ASSIGNMENT_DETAILS: assignmentDetails,
+      MISSING_ASSIGNMENTS: report.missingAssignments.length > 0
+        ? report.missingAssignments.map(a => '• ' + a).join('\n')
+        : 'None.',
+      TEACHER_COMMENTS: '',
+      TEACHER_NAME: settings.teacherName,
+      TEACHER_EMAIL: Session.getActiveUser().getEmail(),
+      SCHOOL_NAME: settings.schoolName
     });
 
-    const ui = SpreadsheetApp.getUi();
-    ui.alert('Reminders Sent',
-      `Successfully sent ${emailsSent} missing work reminders.`,
-      ui.ButtonSet.OK);
+    MailApp.sendEmail(report.studentEmail, `Progress Report - ${report.courseName}`, body);
 
     return {
       success: true,
-      emailsSent: emailsSent,
-      message: `Sent ${emailsSent} reminder emails`
+      message: `Progress report emailed to ${report.studentName} at ${report.studentEmail}.`
     };
 
   } catch (error) {
-    SpreadsheetApp.getUi().alert('Error', error.toString(), SpreadsheetApp.getUi().ButtonSet.OK);
-    return {
-      success: false,
-      error: error.toString()
-    };
+    console.error('Error emailing progress report:', error);
+    return { success: false, error: 'Could not send the report: ' + (error.message || error.toString()) };
   }
 }
 
 /**
- * Gets missing assignments for all students
+ * Gets missing assignments for every student across every active course.
  */
 function getMissingAssignments() {
   try {
-    // Mock missing assignments data
-    const missingData = [
-      { student: 'John Smith', course: 'Math 101', assignments: ['Chapter 2 Homework', 'Lab Report 1'] },
-      { student: 'Charlie Wilson', course: 'Math 101', assignments: ['Chapter 1 Quiz Retake'] },
-      { student: 'Jane Doe', course: 'Algebra II', assignments: ['Project Phase 1'] }
-    ];
+    const coursesResult = getClassroomCourses();
+    if (!coursesResult.success) {
+      return { success: false, error: coursesResult.error };
+    }
+
+    const byStudent = {};
+
+    for (let c = 0; c < coursesResult.courses.length; c++) {
+      const course = coursesResult.courses[c];
+      const students = fetchCourseStudents_(course.id);
+      if (students.length === 0) continue;
+
+      const studentsById = {};
+      students.forEach(student => { studentsById[student.userId] = student; });
+
+      const courseWork = fetchCourseWork_(course.id);
+
+      for (let i = 0; i < courseWork.length; i++) {
+        const item = courseWork[i];
+        if (!item.dueDate) continue; // no due date means nothing can be overdue
+
+        const submissions = fetchSubmissions_(course.id, item.id);
+        submissions.forEach(submission => {
+          if (!isMissing_(submission, item.dueDate)) return;
+          const student = studentsById[submission.userId];
+          if (!student) return;
+
+          const key = course.id + '|' + submission.userId;
+          if (!byStudent[key]) {
+            byStudent[key] = {
+              courseId: course.id,
+              course: course.name,
+              userId: submission.userId,
+              student: student.name,
+              email: student.email,
+              assignments: []
+            };
+          }
+          byStudent[key].assignments.push(item.title);
+        });
+      }
+    }
 
     return {
       success: true,
-      missingAssignments: missingData
+      missingAssignments: Object.keys(byStudent).map(key => byStudent[key])
     };
 
   } catch (error) {
-    return {
-      success: false,
-      error: error.toString()
-    };
+    console.error('Error collecting missing assignments:', error);
+    return { success: false, error: describeClassroomError_(error) };
   }
+}
+
+/**
+ * Sends missing work reminders. Only students with an email address on file are
+ * mailed, and the count reported is the number of messages actually sent.
+ */
+function sendMissingWorkReminders() {
+  try {
+    const missingResult = getMissingAssignments();
+    if (!missingResult.success) {
+      return { success: false, error: missingResult.error };
+    }
+
+    const missingWork = missingResult.missingAssignments;
+
+    if (missingWork.length === 0) {
+      return { success: true, emailsSent: 0, message: 'No missing work found, so no reminders were sent.' };
+    }
+
+    const settings = getGradeSyncSettings();
+    const template = settings.emailTemplate || defaultEmailTemplate_();
+
+    const remaining = MailApp.getRemainingDailyQuota();
+    let emailsSent = 0;
+    const skipped = [];
+    const failed = [];
+
+    for (let i = 0; i < missingWork.length; i++) {
+      const item = missingWork[i];
+
+      if (!item.email) {
+        skipped.push(`${item.student} (no email address in Classroom)`);
+        continue;
+      }
+
+      if (emailsSent >= remaining) {
+        skipped.push(`${item.student} (daily mail quota reached)`);
+        continue;
+      }
+
+      const body = applyTemplate_(template, {
+        STUDENT_NAME: item.student,
+        COURSE_NAME: item.course,
+        MISSING_ASSIGNMENTS: item.assignments.map(a => '• ' + a).join('\n'),
+        TEACHER_NAME: settings.teacherName,
+        SCHOOL_NAME: settings.schoolName
+      });
+
+      try {
+        MailApp.sendEmail(item.email, 'Missing Assignment Reminder', body);
+        emailsSent++;
+      } catch (emailError) {
+        console.error(`Failed to send email to ${item.student}:`, emailError);
+        failed.push(`${item.student} (${emailError.message || emailError})`);
+      }
+    }
+
+    let message = `Sent ${emailsSent} reminder${emailsSent === 1 ? '' : 's'}.`;
+    if (skipped.length > 0) message += `\n\nNot sent (${skipped.length}):\n` + skipped.join('\n');
+    if (failed.length > 0) message += `\n\nFailed (${failed.length}):\n` + failed.join('\n');
+
+    return {
+      success: failed.length === 0,
+      emailsSent: emailsSent,
+      skipped: skipped.length,
+      failed: failed.length,
+      message: message,
+      error: failed.length > 0 ? message : undefined
+    };
+
+  } catch (error) {
+    console.error('Error sending reminders:', error);
+    return { success: false, error: describeClassroomError_(error) };
+  }
+}
+
+/**
+ * Menu wrapper for reminders — reports only what actually happened.
+ */
+function sendMissingWorkRemindersFromMenu() {
+  const ui = SpreadsheetApp.getUi();
+  const result = sendMissingWorkReminders();
+
+  if (result.success) {
+    ui.alert('Missing Work Reminders', result.message, ui.ButtonSet.OK);
+  } else {
+    ui.alert('Missing Work Reminders', result.error, ui.ButtonSet.OK);
+  }
+}
+
+function defaultEmailTemplate_() {
+  return 'Dear {{STUDENT_NAME}},\n\n' +
+         'This is a friendly reminder that you have missing assignments in {{COURSE_NAME}}:\n\n' +
+         '{{MISSING_ASSIGNMENTS}}\n\n' +
+         'Please complete and submit these assignments as soon as possible. If you have any ' +
+         'questions or need help, please ask during office hours or send me an email.\n\n' +
+         'Best regards,\n{{TEACHER_NAME}}\n{{SCHOOL_NAME}}';
+}
+
+function defaultReportTemplate_() {
+  return 'PROGRESS REPORT\n{{SCHOOL_NAME}}\n\n' +
+         'Student: {{STUDENT_NAME}}\nCourse: {{COURSE_NAME}}\n' +
+         'Current Grade: {{CURRENT_GRADE}}\nReport Date: {{REPORT_DATE}}\n\n' +
+         'ASSIGNMENT PERFORMANCE:\n{{ASSIGNMENT_DETAILS}}\n\n' +
+         'MISSING ASSIGNMENTS:\n{{MISSING_ASSIGNMENTS}}\n\n' +
+         'For questions about this report, please contact:\n{{TEACHER_NAME}}\n{{TEACHER_EMAIL}}';
 }
 
 /**
