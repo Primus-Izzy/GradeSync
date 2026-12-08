@@ -1,0 +1,87 @@
+{
+  "name": "GradeSync",
+  "tagline": "Classroom rosters, assignments and grades in your sheet, plus missing-work emails",
+  "shortDescription": "Bring Google Classroom courses, rosters, assignments and grades into Google Sheets, list missing work and email reminders and progress reports after you confirm.",
+  "description": "GradeSync is for teachers who keep a gradebook in Google Sheets. It reads your Google Classroom courses with your own account and writes each course's roster, assignments and grades into sheets of your spreadsheet.\n\nGrades are exactly what you assigned in Classroom: an ungraded submission stays blank, and the average is points earned over points possible. GradeSync only reads Classroom; it never changes a grade, assignment or roster there.\n\nThe sidebar lists who has overdue work. You can email reminders to those students and email a progress report to any student, using templates you edit in Settings. Before any email is sent you see how many will go out and confirm; the result tells you how many were actually sent and who was skipped.\n\nSyncs rewrite only the sheets GradeSync created for each course, so your own sheets are never cleared. Everything stays in your Google account: GradeSync calls no service other than Google's own.",
+  "category": "Teacher & admin tools",
+  "features": [
+    "Lists your active Google Classroom courses with last-synced times",
+    "Imports class rosters (name, email, exact Classroom user ID)",
+    "Syncs assignments with due dates in your spreadsheet's time zone and turned-in and graded counts",
+    "Syncs a grade matrix: only grades you assigned, blanks for ungraded work, average percentage",
+    "Sync one course or every course in one click",
+    "Lists missing work: overdue, not turned in, not returned, not graded",
+    "Emails missing-work reminders after you confirm how many will be sent",
+    "Per-student progress reports you can email after confirming the address",
+    "Editable reminder and report templates with teacher and school name",
+    "Read-only access to Classroom: grades are never changed there"
+  ],
+  "howToUse": [
+    "Open Extensions > GradeSync > Settings, enter your name and school, edit the templates if you like and save.",
+    "Open Extensions > GradeSync > Open GradeSync and wait for your courses to load.",
+    "For a course click Import Roster, Sync Assignments, Sync Grades or Sync All; the sheets appear in your spreadsheet. Quick Sync All syncs every course.",
+    "Check Missing Assignments, then click Send Reminders, review how many emails will be sent and confirm.",
+    "Pick a student under Progress Reports, click Generate Progress Report and, if you want, Email Report to Student and confirm the address."
+  ],
+  "scopes": [
+    {
+      "scope": "https://www.googleapis.com/auth/spreadsheets.currentonly",
+      "why": "Writes the roster, assignment and grade sheets in the spreadsheet where GradeSync is used, and nothing else."
+    },
+    {
+      "scope": "https://www.googleapis.com/auth/script.container.ui",
+      "why": "Shows the Extensions > GradeSync menu, the sidebar and the settings dialog."
+    },
+    {
+      "scope": "https://www.googleapis.com/auth/classroom.courses.readonly",
+      "why": "Lists the user's active Google Classroom courses and reads a course's name for reports."
+    },
+    {
+      "scope": "https://www.googleapis.com/auth/classroom.rosters.readonly",
+      "why": "Reads the students enrolled in the user's courses."
+    },
+    {
+      "scope": "https://www.googleapis.com/auth/classroom.profile.emails",
+      "why": "Reads student email addresses so the teacher can send reminders and reports to them."
+    },
+    {
+      "scope": "https://www.googleapis.com/auth/classroom.coursework.students.readonly",
+      "why": "Reads assignments and student submissions (state, grade, late) to sync grades and find missing work. Read-only: nothing is changed in Classroom."
+    },
+    {
+      "scope": "https://www.googleapis.com/auth/script.send_mail",
+      "why": "Sends reminder and progress report emails from the teacher's own account, only after the teacher confirms. It cannot read mail."
+    },
+    {
+      "scope": "https://www.googleapis.com/auth/userinfo.email",
+      "why": "Puts the teacher's own email address into the report template."
+    }
+  ],
+  "dataUse": [
+    "GradeSync reads the user's Google Classroom courses, rosters (names and email addresses), assignments and student submissions with the user's own credentials.",
+    "That data is written only to the spreadsheet where the user runs GradeSync, in sheets GradeSync creates; anyone who can open the spreadsheet can read it.",
+    "Teacher name, school name, message templates and which sheet belongs to which course are stored in the spreadsheet's Apps Script document properties.",
+    "Emails are sent only to students of the user's own courses, from the user's own account, after the user confirms the number of emails or the address.",
+    "No data is sent outside Google and no analytics are collected."
+  ],
+  "externalServices": [],
+  "keywords": [
+    "google classroom",
+    "gradebook",
+    "grades",
+    "roster",
+    "missing work",
+    "progress report",
+    "teacher",
+    "students",
+    "assignments"
+  ],
+  "screenshot": {
+    "open": "openSidebar",
+    "setup": [
+      {
+        "eval": "(() => {\n  const st = (id, n, e) => ({ userId: id, profile: { name: { fullName: n }, emailAddress: e } });\n  const courses = [{ id: 'c1', name: 'Example: Algebra 1', section: 'Period 2', enrollmentCode: 'abc123' }, { id: 'c2', name: 'Example: Biology', section: 'Period 4', enrollmentCode: 'xyz789' }];\n  const students = { c1: [st('1', 'Example Student A', 'a@example.com'), st('2', 'Example Student B', 'b@example.com'), st('3', 'Example Student C', 'c@example.com')], c2: [st('4', 'Example Student D', 'd@example.com')] };\n  const work = { c1: [{ id: 'w1', title: 'Example quiz', maxPoints: 10, workType: 'ASSIGNMENT', dueDate: { year: 2025, month: 3, day: 9 } }, { id: 'w2', title: 'Example homework', maxPoints: 20, workType: 'ASSIGNMENT', dueDate: { year: 2025, month: 3, day: 16 } }], c2: [{ id: 'w3', title: 'Example lab', maxPoints: 10, workType: 'ASSIGNMENT', dueDate: { year: 2025, month: 3, day: 12 } }] };\n  const subs = { c1: [{ courseWorkId: 'w1', userId: '1', state: 'RETURNED', assignedGrade: 9 }, { courseWorkId: 'w1', userId: '2', state: 'NEW' }, { courseWorkId: 'w2', userId: '3', state: 'NEW' }, { courseWorkId: 'w2', userId: '1', state: 'RETURNED', assignedGrade: 18 }], c2: [{ courseWorkId: 'w3', userId: '4', state: 'CREATED' }] };\n  Classroom = {\n    Courses: {\n      list: () => ({ courses }),\n      get: id => courses.find(c => c.id === id),\n      Students: { list: id => ({ students: students[id] }) },\n      CourseWork: { list: id => ({ courseWork: work[id] }), StudentSubmissions: { list: (id) => ({ studentSubmissions: subs[id] }) } }\n    }\n  };\n})()"
+      }
+    ]
+  }
+}

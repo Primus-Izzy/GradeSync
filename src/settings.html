@@ -192,19 +192,7 @@
 
                 <div class="form-group">
                     <label for="emailTemplate">Email Template:</label>
-                    <textarea id="emailTemplate" placeholder="Enter your email template...">Dear {{STUDENT_NAME}},
-
-This is a friendly reminder that you have missing assignments in {{COURSE_NAME}}:
-
-{{MISSING_ASSIGNMENTS}}
-
-Please complete and submit these assignments as soon as possible. If you have any questions or need help, please don't hesitate to ask during office hours or send me an email.
-
-The missing assignments may affect your overall grade, so I encourage you to prioritize completing them.
-
-Best regards,
-{{TEACHER_NAME}}
-{{SCHOOL_NAME}}</textarea>
+                    <textarea id="emailTemplate" placeholder="Enter your email template..."></textarea>
                     <small>Use variables: {{STUDENT_NAME}}, {{COURSE_NAME}}, {{MISSING_ASSIGNMENTS}}, {{TEACHER_NAME}}, {{SCHOOL_NAME}}</small>
                 </div>
 
@@ -224,23 +212,7 @@ Best regards,
 
                 <div class="form-group">
                     <label for="reportTemplate">Report Template:</label>
-                    <textarea id="reportTemplate" placeholder="Enter your progress report template...">PROGRESS REPORT
-{{SCHOOL_NAME}}
-
-Student: {{STUDENT_NAME}}
-Course: {{COURSE_NAME}}
-Current Grade: {{CURRENT_GRADE}}
-Report Date: {{REPORT_DATE}}
-
-ASSIGNMENT PERFORMANCE:
-{{ASSIGNMENT_DETAILS}}
-
-MISSING ASSIGNMENTS:
-{{MISSING_ASSIGNMENTS}}
-
-For questions about this report, please contact:
-{{TEACHER_NAME}}
-{{TEACHER_EMAIL}}</textarea>
+                    <textarea id="reportTemplate" placeholder="Enter your progress report template..."></textarea>
                     <small>Use variables: {{STUDENT_NAME}}, {{COURSE_NAME}}, {{CURRENT_GRADE}}, {{REPORT_DATE}}, {{ASSIGNMENT_DETAILS}}, {{MISSING_ASSIGNMENTS}}, {{TEACHER_NAME}}, {{TEACHER_EMAIL}}, {{SCHOOL_NAME}}</small>
                 </div>
 
@@ -276,57 +248,24 @@ For questions about this report, please contact:
             loadCurrentSettings();
         });
 
+        let defaultEmailTemplate = '';
+        let defaultReportTemplate = '';
+
         function loadCurrentSettings() {
             google.script.run
                 .withSuccessHandler(function(settings) {
+                    // The defaults come from the server, which uses the same text when it sends mail.
+                    defaultEmailTemplate = settings.defaultEmailTemplate || '';
+                    defaultReportTemplate = settings.defaultReportTemplate || '';
                     document.getElementById('teacherName').value = settings.teacherName || '';
                     document.getElementById('schoolName').value = settings.schoolName || '';
-                    document.getElementById('emailTemplate').value = settings.emailTemplate || getDefaultEmailTemplate();
-                    document.getElementById('reportTemplate').value = settings.reportTemplate || getDefaultReportTemplate();
+                    document.getElementById('emailTemplate').value = settings.emailTemplate || defaultEmailTemplate;
+                    document.getElementById('reportTemplate').value = settings.reportTemplate || defaultReportTemplate;
                 })
                 .withFailureHandler(function(error) {
-                    console.error('Failed to load settings:', error);
-                    // Load defaults if unable to load settings
-                    document.getElementById('emailTemplate').value = getDefaultEmailTemplate();
-                    document.getElementById('reportTemplate').value = getDefaultReportTemplate();
+                    showError('Could not load your settings: ' + (error && error.message ? error.message : error));
                 })
                 .getGradeSyncSettings();
-        }
-
-        function getDefaultEmailTemplate() {
-            return `Dear {{STUDENT_NAME}},
-
-This is a friendly reminder that you have missing assignments in {{COURSE_NAME}}:
-
-{{MISSING_ASSIGNMENTS}}
-
-Please complete and submit these assignments as soon as possible. If you have any questions or need help, please don't hesitate to ask during office hours or send me an email.
-
-The missing assignments may affect your overall grade, so I encourage you to prioritize completing them.
-
-Best regards,
-{{TEACHER_NAME}}
-{{SCHOOL_NAME}}`;
-        }
-
-        function getDefaultReportTemplate() {
-            return `PROGRESS REPORT
-{{SCHOOL_NAME}}
-
-Student: {{STUDENT_NAME}}
-Course: {{COURSE_NAME}}
-Current Grade: {{CURRENT_GRADE}}
-Report Date: {{REPORT_DATE}}
-
-ASSIGNMENT PERFORMANCE:
-{{ASSIGNMENT_DETAILS}}
-
-MISSING ASSIGNMENTS:
-{{MISSING_ASSIGNMENTS}}
-
-For questions about this report, please contact:
-{{TEACHER_NAME}}
-{{TEACHER_EMAIL}}`;
         }
 
         function saveSettings() {
@@ -369,17 +308,23 @@ For questions about this report, please contact:
                     }
                 })
                 .withFailureHandler(function(error) {
-                    showError('Error saving settings: ' + error.toString());
+                    showError('Error saving settings: ' + (error && error.message ? error.message : error));
                 })
                 .saveGradeSyncSettings(settings);
         }
 
+        // Resetting asks first (inline, no pop-up) because it replaces the text in both boxes.
         function resetToDefaults() {
-            if (confirm('Are you sure you want to reset all templates to their default values? This will overwrite your current templates.')) {
-                document.getElementById('emailTemplate').value = getDefaultEmailTemplate();
-                document.getElementById('reportTemplate').value = getDefaultReportTemplate();
+            const resultDiv = document.getElementById('settingsResult');
+            resultDiv.innerHTML = '<div class="error">Replace both templates with the defaults? ' +
+                '<button type="button" class="btn btn-secondary" id="confirmResetBtn">Yes, reset</button> ' +
+                '<button type="button" class="btn btn-secondary" id="cancelResetBtn">No</button></div>';
+            document.getElementById('confirmResetBtn').addEventListener('click', function() {
+                document.getElementById('emailTemplate').value = defaultEmailTemplate;
+                document.getElementById('reportTemplate').value = defaultReportTemplate;
                 showSuccess('Templates reset to defaults. Don\'t forget to save your changes.');
-            }
+            });
+            document.getElementById('cancelResetBtn').addEventListener('click', function() { resultDiv.innerHTML = ''; });
         }
 
         function closeSettings() {

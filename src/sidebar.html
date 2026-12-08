@@ -244,6 +244,50 @@
             border-radius: 4px;
             margin-bottom: 8px;
         }
+
+        .status {
+            font-size: 13px;
+            margin: 0 0 12px 0;
+            padding: 8px;
+            border-radius: 4px;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+
+        .status:empty {
+            display: none;
+        }
+
+        .status.info {
+            background: #e3f2fd;
+            color: #0d47a1;
+        }
+
+        .status.success {
+            background: #d4edda;
+            color: #155724;
+        }
+
+        .status.error {
+            background: #f8d7da;
+            color: #721c24;
+        }
+
+        .confirm-box {
+            background: #fff3cd;
+            border: 1px solid #ffc107;
+            border-radius: 4px;
+            padding: 8px;
+            margin-bottom: 12px;
+            font-size: 13px;
+            color: #533f03;
+        }
+
+        .truncated-note {
+            font-size: 11px;
+            color: #856404;
+            margin-top: 6px;
+        }
     </style>
 </head>
 <body>
@@ -263,11 +307,14 @@
         <button class="btn btn-small" onclick="refreshConnection()">Refresh</button>
     </div>
 
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+
     <!-- Quick Actions -->
     <div class="quick-actions">
         <button class="btn btn-success" onclick="quickSyncAll()">Quick Sync All</button>
         <button class="btn btn-warning" onclick="sendReminders()">Send Reminders</button>
     </div>
+    <div id="reminderConfirm"></div>
 
     <!-- Classroom Courses -->
     <div class="section">
@@ -277,9 +324,7 @@
             <button class="btn btn-small" onclick="loadCourses()" style="margin-left: auto;">Refresh</button>
         </div>
 
-        <div id="coursesContainer" class="loading">
-            Loading courses...
-        </div>
+        <div id="coursesContainer"><div class="loading">Loading courses...</div></div>
     </div>
 
     <!-- Missing Assignments -->
@@ -289,9 +334,8 @@
             Missing Assignments
         </div>
 
-        <div id="missingContainer" class="loading">
-            Loading missing assignments...
-        </div>
+        <div id="missingContainer"><div class="loading">Loading missing assignments...</div></div>
+        <div id="missingNote" class="truncated-note"></div>
     </div>
 
     <!-- Progress Reports -->
@@ -305,7 +349,7 @@
             <option value="">Select a student...</option>
         </select>
 
-        <button class="btn btn-full" onclick="generateReport()">Generate Progress Report</button>
+        <button class="btn btn-full" id="generateReportBtn" onclick="generateReport()">Generate Progress Report</button>
         <div id="reportResult"></div>
     </div>
 
@@ -335,7 +379,8 @@
             </div>
         </div>
         <div style="font-size: 11px; color: #666; margin-top: 8px;">
-            Counts come from Google Classroom at the last refresh.
+            Counts come from Google Classroom at the last refresh. Each sync rewrites the sheets GradeSync made for that course
+            (<em>Roster</em>, <em>Assignments</em>, <em>Grades</em>), so keep your own notes on other sheets.
         </div>
     </div>
 
@@ -344,12 +389,66 @@
 
         let currentCourses = [];
         let currentStudents = [];
+        let currentMissing = [];
+        let missingCount = null;
+        let busy = false;
 
         // Initialize the sidebar
         document.addEventListener('DOMContentLoaded', function() {
             loadCourses();
             loadMissingAssignments();
         });
+
+        function errorText(error) {
+            return (error && error.message) ? error.message : String(error);
+        }
+
+        // One message area for results and errors (no pop-ups); it stays until the next action.
+        function setStatus(kind, text) {
+            const el = document.getElementById('status');
+            el.className = 'status' + (kind ? ' ' + kind : '');
+            el.textContent = text || '';
+        }
+
+        // Disables every button while a server action runs, so a double click cannot start it twice.
+        function setBusy(on) {
+            busy = on;
+            document.querySelectorAll('button').forEach(function(b) {
+                if (on) {
+                    b.dataset.wasDisabled = b.disabled ? '1' : '';
+                    b.disabled = true;
+                } else {
+                    b.disabled = b.dataset.wasDisabled === '1';
+                    delete b.dataset.wasDisabled;
+                }
+            });
+        }
+
+        // Runs one server action: shows the label, then the result message or the error.
+        // call(runner) invokes the server function; onResult(result) handles a returned result.
+        function runAction(label, call, onResult) {
+            if (busy) return;
+            hideConfirm();
+            setBusy(true);
+            setStatus('info', label + '…');
+            call(google.script.run
+                .withSuccessHandler(function(result) {
+                    setBusy(false);
+                    onResult(result || {});
+                })
+                .withFailureHandler(function(error) {
+                    setBusy(false);
+                    setStatus('error', errorText(error));
+                }));
+        }
+
+        function showResult(result) {
+            if (result.success) {
+                setStatus('success', result.message || 'Done.');
+            } else {
+                setStatus('error', result.error || result.message || 'Something went wrong.');
+            }
+        }
 
         function setConnectionStatus(connected, text) {
             const indicator = document.getElementById('connectionIndicator');
@@ -366,7 +465,7 @@
                 .withSuccessHandler(function(result) {
                     if (result.success) {
                         currentCourses = result.courses;
-                        setConnectionStatus(true, `Google Classroom connected (${result.courses.length} active)`);
+                        setConnectionStatus(true, 'Google Classroom connected (' + result.courses.length + ' active)');
                         displayCourses(result.courses);
                         loadStudents();
                     } else {
@@ -379,9 +478,11 @@
                     updateStats();
                 })
                 .withFailureHandler(function(error) {
+                    currentCourses = [];
                     setConnectionStatus(false, 'Google Classroom unavailable');
                     document.getElementById('coursesContainer').innerHTML =
-                        `<div class="error">${escapeHtml(error.message || error.toString())}</div>`;
+                        `<div class="error">${escapeHtml(errorText(error))}</div>`;
+                    clearStudentSelect('Could not load students');
                     updateStats();
                 })
                 .getClassroomCourses();
@@ -402,7 +503,8 @@
                         <div class="course-name">${escapeHtml(course.name)}</div>
                         <div class="course-info">
                             Section: ${escapeHtml(course.section || 'N/A')} |
-                            Code: ${escapeHtml(course.enrollmentCode || 'N/A')}
+                            Code: ${escapeHtml(course.enrollmentCode || 'N/A')}<br>
+                            Last synced: ${escapeHtml(course.lastSync || 'not yet')}
                         </div>
                         <div class="course-actions">
                             <button class="btn btn-small course-action-btn" data-course-index="${index}" data-action="importRoster">
@@ -431,11 +533,11 @@
                 syncAll: syncAll
             };
             container.querySelectorAll('.course-action-btn').forEach(btn => {
-                btn.addEventListener('click', function(event) {
+                btn.addEventListener('click', function() {
                     const course = courses[parseInt(this.getAttribute('data-course-index'), 10)];
                     const action = courseActions[this.getAttribute('data-action')];
                     if (course && action) {
-                        action(course.id, course.name, event);
+                        action(course.id, course.name);
                     }
                 });
             });
@@ -453,14 +555,15 @@
                     } else {
                         currentStudents = [];
                         clearStudentSelect('Could not load students');
-                        showError(result.error);
+                        setStatus('error', result.error);
                     }
                     updateStats();
                 })
                 .withFailureHandler(function(error) {
                     currentStudents = [];
                     clearStudentSelect('Could not load students');
-                    showError(error);
+                    setStatus('error', errorText(error));
+                    updateStats();
                 })
                 .getAllStudents();
         }
@@ -487,103 +590,58 @@
             });
         }
 
+        function afterSync(result) {
+            showResult(result);
+            if (result.success) {
+                loadCourses();
+            }
+        }
+
         // Import class roster
         function importRoster(courseId, courseName) {
-            google.script.run
-                .withSuccessHandler(function(result) {
-                    if (result.success) {
-                        showSuccess('coursesContainer', result.message);
-                        updateStats();
-                    } else {
-                        showError(result.error);
-                    }
-                })
-                .withFailureHandler(showError)
-                .importClassRoster(courseId, courseName);
+            runAction('Importing roster', function(r) { r.importClassRoster(courseId, courseName); }, afterSync);
         }
 
         // Sync assignments
         function syncAssignments(courseId, courseName) {
-            google.script.run
-                .withSuccessHandler(function(result) {
-                    if (result.success) {
-                        showSuccess('coursesContainer', result.message);
-                        updateStats();
-                    } else {
-                        showError(result.error);
-                    }
-                })
-                .withFailureHandler(showError)
-                .syncAssignments(courseId, courseName);
+            runAction('Syncing assignments', function(r) { r.syncAssignments(courseId, courseName); }, afterSync);
         }
 
         // Sync grades
         function syncGrades(courseId, courseName) {
-            google.script.run
-                .withSuccessHandler(function(result) {
-                    if (result.success) {
-                        showSuccess('coursesContainer', result.message);
-                        updateStats();
-                    } else {
-                        showError(result.error);
-                    }
-                })
-                .withFailureHandler(showError)
-                .syncGrades(courseId, courseName);
+            runAction('Syncing grades', function(r) { r.syncGrades(courseId, courseName); }, afterSync);
         }
 
-        // Sync all for a course
-        function syncAll(courseId, courseName, event) {
-            const courseItem = event.target.closest('.course-item');
-            const actionsDiv = courseItem.querySelector('.course-actions');
-            actionsDiv.innerHTML = '<div class="loading" style="text-align: center;">Syncing all...</div>';
-
-            google.script.run
-                .withSuccessHandler(function(rosterResult) {
-                    google.script.run
-                        .withSuccessHandler(function(assignmentsResult) {
-                            google.script.run
-                                .withSuccessHandler(function(gradesResult) {
-                                    if (rosterResult.success && assignmentsResult.success && gradesResult.success) {
-                                        showSuccess('coursesContainer', `All data synced for ${courseName}`);
-                                    } else {
-                                        showError('Some sync operations failed');
-                                    }
-                                    loadCourses(); // Reload to restore buttons
-                                    updateStats();
-                                })
-                                .withFailureHandler(showError)
-                                .syncGrades(courseId, courseName);
-                        })
-                        .withFailureHandler(showError)
-                        .syncAssignments(courseId, courseName);
-                })
-                .withFailureHandler(showError)
-                .importClassRoster(courseId, courseName);
+        // Sync roster, assignments and grades for a course
+        function syncAll(courseId, courseName) {
+            runAction('Syncing ' + courseName, function(r) { r.syncCourse(courseId, courseName); }, afterSync);
         }
 
         // Quick sync all courses
         function quickSyncAll() {
-            google.script.run
-                .withSuccessHandler(function() {
-                    loadCourses();
-                })
-                .withFailureHandler(showError)
-                .quickSyncClasses();
+            runAction('Syncing all courses (this can take a while)', function(r) { r.syncAllCourses(); }, function(result) {
+                showResult(result);
+                loadCourses();
+            });
         }
 
         // Load missing assignments
-        let missingCount = null;
-
         function loadMissingAssignments() {
             document.getElementById('missingContainer').innerHTML = '<div class="loading">Loading missing assignments...</div>';
+            document.getElementById('missingNote').textContent = '';
 
             google.script.run
                 .withSuccessHandler(function(result) {
                     if (result.success) {
-                        missingCount = result.missingAssignments.length;
-                        displayMissingAssignments(result.missingAssignments);
+                        currentMissing = result.missingAssignments;
+                        missingCount = currentMissing.length;
+                        displayMissingAssignments(currentMissing);
+                        if (result.truncatedCourses && result.truncatedCourses.length > 0) {
+                            document.getElementById('missingNote').textContent =
+                                'Only the most recently updated assignments are checked in: ' + result.truncatedCourses.join(', ') + '.';
+                        }
                     } else {
+                        currentMissing = [];
                         missingCount = null;
                         document.getElementById('missingContainer').innerHTML =
                             `<div class="error">${escapeHtml(result.error)}</div>`;
@@ -591,9 +649,10 @@
                     updateStats();
                 })
                 .withFailureHandler(function(error) {
+                    currentMissing = [];
                     missingCount = null;
                     document.getElementById('missingContainer').innerHTML =
-                        `<div class="error">${escapeHtml(error.message || error.toString())}</div>`;
+                        `<div class="error">${escapeHtml(errorText(error))}</div>`;
                     updateStats();
                 })
                 .getMissingAssignments();
@@ -623,19 +682,46 @@
             container.innerHTML = html;
         }
 
-        // Send missing work reminders
+        function hideConfirm() {
+            document.getElementById('reminderConfirm').innerHTML = '';
+        }
+
+        // Send missing work reminders: first ask the teacher to confirm how many emails will go out.
         function sendReminders() {
-            google.script.run
-                .withSuccessHandler(function(result) {
-                    if (result.success) {
-                        showSuccess('missingContainer', result.message);
-                    } else {
-                        showError(result.error);
-                    }
-                    loadMissingAssignments();
-                })
-                .withFailureHandler(showError)
-                .sendMissingWorkReminders();
+            if (busy) return;
+            if (missingCount === null) {
+                setStatus('error', 'The missing work list is not loaded yet. Use Refresh and try again.');
+                return;
+            }
+            const recipients = currentMissing.filter(function(item) { return item.email; }).length;
+            const withoutEmail = currentMissing.length - recipients;
+            if (currentMissing.length === 0) {
+                setStatus('info', 'No overdue work found, so there is nothing to send.');
+                return;
+            }
+            if (recipients === 0) {
+                setStatus('error', 'None of the students with missing work has an email address in Classroom, so nothing can be sent.');
+                return;
+            }
+
+            const box = document.getElementById('reminderConfirm');
+            box.innerHTML = '<div class="confirm-box" role="alertdialog" aria-label="Confirm reminders">' +
+                '<div id="confirmText"></div>' +
+                '<button class="btn btn-small btn-warning" id="confirmRemindersBtn">Send ' + recipients + ' email' + (recipients === 1 ? '' : 's') + '</button>' +
+                '<button class="btn btn-small btn-secondary" id="cancelRemindersBtn" style="background:#6c757d">Cancel</button>' +
+                '</div>';
+            document.getElementById('confirmText').textContent =
+                'Send ' + recipients + ' reminder email' + (recipients === 1 ? '' : 's') + ' from your Google account to students with missing work?' +
+                (withoutEmail ? ' ' + withoutEmail + ' student' + (withoutEmail === 1 ? ' has' : 's have') + ' no email address and will be skipped.' : '');
+            document.getElementById('confirmRemindersBtn').addEventListener('click', function() { confirmReminders(recipients); });
+            document.getElementById('cancelRemindersBtn').addEventListener('click', hideConfirm);
+        }
+
+        function confirmReminders(recipients) {
+            runAction('Sending reminders', function(r) { r.sendMissingWorkReminders(recipients); }, function(result) {
+                showResult(result);
+                loadMissingAssignments();
+            });
         }
 
         function getSelectedStudent() {
@@ -648,11 +734,12 @@
         function generateReport() {
             const student = getSelectedStudent();
             if (!student) {
-                showError('Please select a student');
+                setStatus('error', 'Please select a student');
                 return;
             }
 
             document.getElementById('reportResult').innerHTML = '<div class="loading">Generating report...</div>';
+            setStatus('', '');
 
             google.script.run
                 .withSuccessHandler(function(result) {
@@ -665,7 +752,7 @@
                 })
                 .withFailureHandler(function(error) {
                     document.getElementById('reportResult').innerHTML =
-                        `<div class="error">${escapeHtml(error.message || error.toString())}</div>`;
+                        `<div class="error">${escapeHtml(errorText(error))}</div>`;
                 })
                 .generateProgressReport(student.courseId, student.userId);
         }
@@ -693,39 +780,35 @@
                     ${assignmentRows}
                     <p><strong>Missing work:</strong></p>
                     ${missingRows}
+                    ${reportData.note ? `<div class="truncated-note">${escapeHtml(reportData.note)}</div>` : ''}
+                    <div id="emailConfirm" style="margin-top: 8px;"></div>
                     <button class="btn btn-small" id="emailReportBtn" ${reportData.studentEmail ? '' : 'disabled'}>
                         ${reportData.studentEmail ? 'Email Report to Student' : 'No email address on file'}
                     </button>
                 </div>
             `;
 
-            const emailBtn = document.getElementById('emailReportBtn');
             if (reportData.studentEmail) {
-                emailBtn.addEventListener('click', function() {
-                    emailBtn.disabled = true;
-                    emailBtn.textContent = 'Sending…';
-                    emailReport(reportData.courseId, reportData.userId, emailBtn);
+                document.getElementById('emailReportBtn').addEventListener('click', function() {
+                    askEmailReport(reportData);
                 });
             }
         }
 
-        function emailReport(courseId, userId, button) {
-            google.script.run
-                .withSuccessHandler(function(result) {
-                    button.disabled = false;
-                    button.textContent = 'Email Report to Student';
-                    if (result.success) {
-                        showSuccess('reportResult', result.message);
-                    } else {
-                        showError(result.error);
-                    }
-                })
-                .withFailureHandler(function(error) {
-                    button.disabled = false;
-                    button.textContent = 'Email Report to Student';
-                    showError(error);
-                })
-                .emailProgressReport(courseId, userId);
+        // Emailing a report also asks first, naming the address it will go to.
+        function askEmailReport(reportData) {
+            if (busy) return;
+            const box = document.getElementById('emailConfirm');
+            box.innerHTML = '<div class="confirm-box"><div id="emailConfirmText"></div>' +
+                '<button class="btn btn-small" id="emailConfirmYes">Send</button>' +
+                '<button class="btn btn-small" id="emailConfirmNo" style="background:#6c757d">Cancel</button></div>';
+            document.getElementById('emailConfirmText').textContent =
+                'Email this report to ' + reportData.studentName + ' at ' + reportData.studentEmail + '?';
+            document.getElementById('emailConfirmYes').addEventListener('click', function() {
+                box.innerHTML = '';
+                runAction('Sending report', function(r) { r.emailProgressReport(reportData.courseId, reportData.userId); }, showResult);
+            });
+            document.getElementById('emailConfirmNo').addEventListener('click', function() { box.innerHTML = ''; });
         }
 
         // Update statistics from data actually loaded from Classroom
@@ -740,22 +823,6 @@
         function refreshConnection() {
             loadCourses();
             loadMissingAssignments();
-        }
-
-        // Utility functions
-        function showSuccess(elementId, message) {
-            const element = document.getElementById(elementId);
-            const successDiv = document.createElement('div');
-            successDiv.className = 'success';
-            successDiv.textContent = message;
-            element.appendChild(successDiv);
-            setTimeout(() => successDiv.remove(), 3000);
-        }
-
-        function showError(error) {
-            const message = error.message || error.toString();
-            console.error('Error:', error);
-            alert('Error: ' + message);
         }
     </script>
 </body>

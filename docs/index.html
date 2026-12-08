@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GradeSync: Classroom rosters, assignments and grades in your sheet, plus missing-work emails</title>
+<meta name="description" content="Bring Google Classroom courses, rosters, assignments and grades into Google Sheets, list missing work and email reminders and progress reports after you confirm.">
+<link rel="icon" href="assets/icon-128.png">
+<style>:root{--accent:hsl(315 65% 42%);--bg:#ffffff;--fg:#1d2330;--muted:#5b6475;--card:#f5f7fa;--line:#e3e7ee;--code:#eef1f6}
+@media (prefers-color-scheme:dark){:root{--bg:#11141a;--fg:#e8ebf1;--muted:#a3abba;--card:#1a1f28;--line:#2a313d;--code:#232a35}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif}
+a{color:var(--accent)}@media (prefers-color-scheme:dark){a{color:color-mix(in srgb,var(--accent) 55%,#fff)}}
+.wrap{max-width:960px;margin:0 auto;padding:0 20px}
+header.top{border-bottom:1px solid var(--line)}header.top .wrap{display:flex;align-items:center;gap:12px;height:60px}
+header.top a.home{display:flex;align-items:center;gap:10px;color:var(--fg);text-decoration:none;font-weight:600}
+header.top nav{margin-left:auto;display:flex;gap:18px;font-size:15px}header.top nav a{color:var(--muted);text-decoration:none}
+.hero{display:grid;grid-template-columns:1fr;gap:28px;padding:48px 0 24px}
+@media(min-width:820px){.hero{grid-template-columns:1.05fr .95fr;align-items:center}}
+.hero h1{font-size:clamp(30px,5vw,44px);line-height:1.15;margin:12px 0}.hero p.lead{font-size:19px;color:var(--muted);margin:0 0 22px}
+.btns{display:flex;flex-wrap:wrap;gap:10px}.btn{display:inline-flex;align-items:center;gap:8px;padding:11px 18px;border-radius:10px;font-weight:600;text-decoration:none;border:1px solid var(--line);color:var(--fg);background:var(--card)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn[aria-disabled=true]{opacity:.7;cursor:default}
+.shot{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}.shot img{display:block;width:100%;height:auto}
+section{padding:28px 0;border-top:1px solid var(--line)}section h2{font-size:24px;margin:0 0 14px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+ol.steps{padding-left:22px}ol.steps li{margin:6px 0}
+table{width:100%;border-collapse:collapse;font-size:15px}td,th{border-bottom:1px solid var(--line);padding:10px 8px;text-align:left;vertical-align:top}
+code{background:var(--code);padding:2px 6px;border-radius:6px;font-size:.85em;overflow-wrap:anywhere}
+footer{border-top:1px solid var(--line);color:var(--muted);font-size:14px;padding:26px 0 40px}
+.legal h1{font-size:34px;margin:36px 0 6px}.legal h2{font-size:21px;margin-top:30px}.legal p.meta{color:var(--muted)}
+.cat{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));padding:8px 0 40px}
+.cat a.item{display:flex;gap:14px;align-items:flex-start;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--fg);text-decoration:none}
+.cat a.item:hover{border-color:var(--accent)}.cat .item p{margin:4px 0 0;color:var(--muted);font-size:14px;line-height:1.45}
+.chip{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:var(--code);color:var(--muted)}</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="home" href="./"><img src="assets/icon-128.png" width="32" height="32" alt="">GradeSync</a>
+<nav><a href="./#features">Features</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="https://github.com/Primus-Izzy/GradeSync">GitHub</a></nav>
+</div></header>
+<main class="wrap">
+<div class="hero">
+  <div>
+    <img src="assets/icon-128.png" width="72" height="72" alt="">
+    <h1>GradeSync</h1>
+    <p class="lead">Classroom rosters, assignments and grades in your sheet, plus missing-work emails</p>
+    <div class="btns"><span class="btn primary" aria-disabled="true">Google Workspace Marketplace: coming soon</span><a class="btn" href="https://github.com/Primus-Izzy/GradeSync">View source on GitHub</a></div>
+  </div>
+  <div class="shot"><img src="assets/screenshot-1.png" width="1280" height="800" alt="GradeSync sidebar in a spreadsheet"></div>
+</div>
+<section><p>GradeSync is for teachers who keep a gradebook in Google Sheets. It reads your Google Classroom courses with your own account and writes each course&#39;s roster, assignments and grades into sheets of your spreadsheet.</p><p>Grades are exactly what you assigned in Classroom: an ungraded submission stays blank, and the average is points earned over points possible. GradeSync only reads Classroom; it never changes a grade, assignment or roster there.</p><p>The sidebar lists who has overdue work. You can email reminders to those students and email a progress report to any student, using templates you edit in Settings. Before any email is sent you see how many will go out and confirm; the result tells you how many were actually sent and who was skipped.</p><p>Syncs rewrite only the sheets GradeSync created for each course, so your own sheets are never cleared. Everything stays in your Google account: GradeSync calls no service other than Google&#39;s own.</p></section>
+<section id="features"><h2>Features</h2><div class="grid"><div class="card">Lists your active Google Classroom courses with last-synced times</div><div class="card">Imports class rosters (name, email, exact Classroom user ID)</div><div class="card">Syncs assignments with due dates in your spreadsheet&#39;s time zone and turned-in and graded counts</div><div class="card">Syncs a grade matrix: only grades you assigned, blanks for ungraded work, average percentage</div><div class="card">Sync one course or every course in one click</div><div class="card">Lists missing work: overdue, not turned in, not returned, not graded</div><div class="card">Emails missing-work reminders after you confirm how many will be sent</div><div class="card">Per-student progress reports you can email after confirming the address</div><div class="card">Editable reminder and report templates with teacher and school name</div><div class="card">Read-only access to Classroom: grades are never changed there</div></div></section>
+<section id="how"><h2>How to use</h2><ol class="steps"><li>Open Extensions &gt; GradeSync &gt; Settings, enter your name and school, edit the templates if you like and save.</li><li>Open Extensions &gt; GradeSync &gt; Open GradeSync and wait for your courses to load.</li><li>For a course click Import Roster, Sync Assignments, Sync Grades or Sync All; the sheets appear in your spreadsheet. Quick Sync All syncs every course.</li><li>Check Missing Assignments, then click Send Reminders, review how many emails will be sent and confirm.</li><li>Pick a student under Progress Reports, click Generate Progress Report and, if you want, Email Report to Student and confirm the address.</li></ol></section>
+<section id="install"><h2>Install</h2>
+<p>GradeSync is being reviewed for the Google Workspace Marketplace. Until then you can install it from source: the <a href="https://github.com/Primus-Izzy/GradeSync#install">README</a> explains how, with or without developer tools.</p></section>
+<section id="permissions"><h2>Permissions</h2>
+<table><thead><tr><th>Google shows</th><th>Why GradeSync needs it</th></tr></thead><tbody>
+<tr><td>View and manage the spreadsheet you use the add-on in<br><code>https:/<wbr>/<wbr>www.<wbr>googleapis.<wbr>com/<wbr>auth/<wbr>spreadsheets.<wbr>currentonly</code></td><td>Writes the roster, assignment and grade sheets in the spreadsheet where GradeSync is used, and nothing else.</td></tr>
+<tr><td>Display and run third-party web content in prompts and sidebars inside Google applications<br><code>https:/<wbr>/<wbr>www.<wbr>googleapis.<wbr>com/<wbr>auth/<wbr>script.<wbr>container.<wbr>ui</code></td><td>Shows the Extensions &gt; GradeSync menu, the sidebar and the settings dialog.</td></tr>
+<tr><td>See your Google Classroom classes<br><code>https:/<wbr>/<wbr>www.<wbr>googleapis.<wbr>com/<wbr>auth/<wbr>classroom.<wbr>courses.<wbr>readonly</code></td><td>Lists the user&#39;s active Google Classroom courses and reads a course&#39;s name for reports.</td></tr>
+<tr><td>See the people in your Google Classroom classes<br><code>https:/<wbr>/<wbr>www.<wbr>googleapis.<wbr>com/<wbr>auth/<wbr>classroom.<wbr>rosters.<wbr>readonly</code></td><td>Reads the students enrolled in the user&#39;s courses.</td></tr>
+<tr><td>See the email addresses of people in your classes<br><code>https:/<wbr>/<wbr>www.<wbr>googleapis.<wbr>com/<wbr>auth/<wbr>classroom.<wbr>profile.<wbr>emails</code></td><td>Reads student email addresses so the teacher can send reminders and reports to them.</td></tr>
+<tr><td>See course work and grades for students in the Google Classroom classes you teach<br><code>https:/<wbr>/<wbr>www.<wbr>googleapis.<wbr>com/<wbr>auth/<wbr>classroom.<wbr>coursework.<wbr>students.<wbr>readonly</code></td><td>Reads assignments and student submissions (state, grade, late) to sync grades and find missing work. Read-only: nothing is changed in Classroom.</td></tr>
+<tr><td>Send email as you<br><code>https:/<wbr>/<wbr>www.<wbr>googleapis.<wbr>com/<wbr>auth/<wbr>script.<wbr>send_mail</code></td><td>Sends reminder and progress report emails from the teacher&#39;s own account, only after the teacher confirms. It cannot read mail.</td></tr>
+<tr><td>See your primary Google Account email address<br><code>https:/<wbr>/<wbr>www.<wbr>googleapis.<wbr>com/<wbr>auth/<wbr>userinfo.<wbr>email</code></td><td>Puts the teacher&#39;s own email address into the report template.</td></tr>
+</tbody></table>
+<p>Read the <a href="privacy.html">privacy policy</a> for what happens to your data.</p></section>
+<section id="support"><h2>Support</h2><p>Questions, bugs and feature requests: <a href="https://github.com/Primus-Izzy/GradeSync/issues">open an issue on GitHub</a>. Contributions are welcome.</p></section>
+</main>
+<footer><div class="wrap">
+GradeSync is open source under the MIT License. Not affiliated with or endorsed by Google. Google Sheets and Google Workspace are trademarks of Google LLC.
+<br><a href="https://primus-izzy.github.io/">All add-ons</a> · <a href="privacy.html">Privacy policy</a> · <a href="terms.html">Terms of service</a> · <a href="https://github.com/Primus-Izzy/GradeSync/issues">Support</a>
+</div></footer>
+</body>
+</html>
